@@ -1,0 +1,214 @@
+@extends('admin.master.master')
+
+@section('title', 'Account List')
+
+@section('body')
+<main class="main-content">
+    <div class="container-fluid py-4">
+        
+        {{-- Header --}}
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h4 class="mb-0">Accounts Management</h4>
+            
+            @if(function_exists('tenant') && tenant('id'))
+                <a href="{{ route('tenant.account.create', tenant('id')) }}" class="btn btn-primary">
+                    <i class="fas fa-plus me-1"></i> Add Account
+                </a>
+            @else
+                <a href="{{ route('account.create') }}" class="btn btn-primary">
+                    <i class="fas fa-plus me-1"></i> Add Account
+                </a>
+            @endif
+        </div>
+
+        {{-- Filters --}}
+        <div class="card shadow-sm mb-4">
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <select id="typeFilter" class="form-select">
+                            <option value="">All Account Types</option>
+                            <option value="Cash">Cash</option>
+                            <option value="Bank">Bank Account</option>
+                            <option value="Mobile Banking">Mobile Banking</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <input type="text" id="searchInput" class="form-control" placeholder="Search by name, number or bank...">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {{-- Table --}}
+        <div class="card shadow-sm">
+            <div class="card-body p-0">
+                <div class="table-responsive position-relative">
+                    {{-- Loader --}}
+                    <div id="loader" class="text-center position-absolute w-100 h-100 bg-white" style="display: none; z-index: 10; opacity: 0.8; top:0;">
+                        <div class="spinner-border text-primary mt-5" role="status"></div>
+                    </div>
+
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="bg-light">
+                            <tr>
+                                <th>SL</th>
+                                <th>Account Name</th>
+                                <th>Type</th>
+                                <th>Account No / Bank</th>
+                                <th>Balance</th>
+                                <th>Status</th>
+                                <th class="text-center">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tableBody">
+                            {{-- Data via AJAX --}}
+                        </tbody>
+                    </table>
+                </div>
+                
+                {{-- Pagination --}}
+                <div class="d-flex justify-content-between align-items-center p-3">
+                    <div class="text-muted small" id="paginationInfo"></div>
+                    <ul class="pagination mb-0" id="paginationLinks"></ul>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</main>
+@endsection
+
+@section('script')
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script>
+$(document).ready(function() {
+
+    let currentPage = 1;
+    let debounceTimer;
+
+    const routes = {
+        data: "@if(function_exists('tenant') && tenant('id')){{ route('tenant.ajax.account.data', tenant('id')) }}@else{{ route('ajax.account.data') }}@endif",
+        edit: (id) => "@if(function_exists('tenant') && tenant('id')){{ route('tenant.account.edit', [tenant('id'), ':id']) }}@else{{ route('account.edit', ':id') }}@endif".replace(':id', id),
+        delete: (id) => "@if(function_exists('tenant') && tenant('id')){{ route('tenant.account.destroy', [tenant('id'), ':id']) }}@else{{ route('account.destroy', ':id') }}@endif".replace(':id', id),
+    };
+
+    function fetchData() {
+        $('#loader').show();
+        $.ajax({
+            url: routes.data,
+            type: "GET",
+            data: {
+                page: currentPage,
+                type: $('#typeFilter').val(),
+                search: $('#searchInput').val()
+            },
+            success: function(response) {
+                renderTable(response.data, response.current_page, response.per_page || 10);
+                renderPagination(response);
+                $('#loader').hide();
+            },
+            error: function() {
+                $('#tableBody').html('<tr><td colspan="7" class="text-center text-danger py-4">Failed to load data.</td></tr>');
+                $('#loader').hide();
+            }
+        });
+    }
+
+    function renderTable(data, page, perPage) {
+        let html = '';
+        if (data.length === 0) {
+            html = '<tr><td colspan="7" class="text-center text-muted py-4">No accounts found.</td></tr>';
+        } else {
+            let startSl = (page - 1) * perPage; 
+            
+            $.each(data, function(index, item) {
+                let sl = startSl + index + 1;
+                
+                // Details Logic
+                let details = '-';
+                if(item.type !== 'Cash') {
+                    details = `<small class="d-block text-muted">${item.bank_name || ''}</small>
+                               <span class="fw-bold">${item.account_number || ''}</span>`;
+                } else {
+                    details = '<span class="text-muted">Cash in Hand</span>';
+                }
+
+                let statusBadge = item.status == 1 
+                    ? '<span class="badge bg-success">Active</span>' 
+                    : '<span class="badge bg-danger">Inactive</span>';
+
+                html += `
+                    <tr>
+                        <td>${sl}</td>
+                        <td class="fw-bold text-dark">${item.name}</td>
+                        <td><span class="badge bg-secondary">${item.type}</span></td>
+                        <td>${details}</td>
+                        <td class="fw-bold text-primary">${parseFloat(item.balance).toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
+                        <td>${statusBadge}</td>
+                        <td class="text-center">
+                            <div class="btn-group btn-group-sm">
+                                <a href="${routes.edit(item.id)}" class="btn btn-outline-info" title="Edit">
+                                    <i class="fas fa-edit"></i>
+                                </a>
+                                <button class="btn btn-outline-danger btn-delete" data-id="${item.id}" title="Delete">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+        }
+        $('#tableBody').html(html);
+    }
+
+    // Pagination (Standard Logic)
+    function renderPagination(response) {
+        let html = '';
+        if(response.total > 0) {
+            let from = (response.current_page - 1) * response.per_page + 1;
+            let to = Math.min(response.current_page * response.per_page, response.total);
+            $('#paginationInfo').text(`Showing ${from} to ${to} of ${response.total} entries`);
+        } else { $('#paginationInfo').text(''); }
+
+        if (response.last_page > 1) {
+            html += `<li class="page-item ${response.current_page === 1 ? 'disabled' : ''}"><a class="page-link" href="#" data-page="1">&laquo;</a></li>`;
+            let start = Math.max(1, response.current_page - 2);
+            let end = Math.min(response.last_page, response.current_page + 2);
+            for (let i = start; i <= end; i++) {
+                let active = (i === response.current_page) ? 'active' : '';
+                html += `<li class="page-item ${active}"><a class="page-link" href="#" data-page="${i}">${i}</a></li>`;
+            }
+            html += `<li class="page-item ${response.current_page === response.last_page ? 'disabled' : ''}"><a class="page-link" href="#" data-page="${response.last_page}">&raquo;</a></li>`;
+        }
+        $('#paginationLinks').html(html);
+    }
+
+    // Events
+    $('#typeFilter').on('change', function() { currentPage = 1; fetchData(); });
+    $('#searchInput').on('keyup', function() {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => { currentPage = 1; fetchData(); }, 500);
+    });
+    $(document).on('click', '.page-link', function(e) { e.preventDefault(); currentPage = $(this).data('page'); fetchData(); });
+
+    $(document).on('click', '.btn-delete', function() {
+        let id = $(this).data('id');
+        Swal.fire({
+            title: 'Are you sure?', text: "You won't be able to revert this!", icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', confirmButtonText: 'Yes, delete it!'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                $.ajax({
+                    url: routes.delete(id), type: 'DELETE', data: { _token: "{{ csrf_token() }}" },
+                    success: function() { Swal.fire('Deleted!', 'Record deleted.', 'success'); fetchData(); },
+                    error: function(xhr) { Swal.fire('Error', 'Something went wrong.', 'error'); }
+                });
+            }
+        });
+    });
+
+    fetchData();
+});
+</script>
+@endsection
